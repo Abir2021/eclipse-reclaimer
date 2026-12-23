@@ -2,20 +2,17 @@
 
 import { useMemo } from "react";
 import { WalletAdapterNetwork } from "@solana/wallet-adapter-base";
-import {
-  BackpackWalletAdapter,
-  NightlyWalletAdapter,
-  BitgetWalletAdapter,
-  SolflareWalletAdapter,
-} from "@solana/wallet-adapter-wallets";
+import { SolflareWalletAdapter } from "@solana/wallet-adapter-wallets";
 import { ECLIPSE_RPC, ECLIPSE_GENESIS_HASH } from "../eclipse/constants";
 
+/**
+ * Wallet Standard (Backpack, OKX, Bitget, Phantom, etc.) is auto-detected
+ * by @solana/wallet-adapter-react when adapters are registered.
+ * We only register Solflare explicitly; others appear via Wallet Standard.
+ */
 export function useEclipseWallets() {
   return useMemo(
     () => [
-      new BackpackWalletAdapter(),
-      new NightlyWalletAdapter(),
-      new BitgetWalletAdapter(),
       new SolflareWalletAdapter({ network: WalletAdapterNetwork.Mainnet }),
     ],
     []
@@ -58,7 +55,8 @@ export async function ensureEclipseNetwork(walletName: string | null | undefined
       }
     }
     if (name.includes("bitget") || name.includes("bitkeep")) {
-      const bg = (window as any).bitkeep?.solana || (window as any).bitget?.solana;
+      const bg =
+        (window as any).bitkeep?.solana || (window as any).bitget?.solana;
       if (bg?.changeNetwork) {
         try {
           await bg.changeNetwork({ genesisHash: ECLIPSE_GENESIS_HASH });
