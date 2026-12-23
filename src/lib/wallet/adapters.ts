@@ -1,22 +1,15 @@
 "use client";
 
 import { useMemo } from "react";
-import { WalletAdapterNetwork } from "@solana/wallet-adapter-base";
-import { SolflareWalletAdapter } from "@solana/wallet-adapter-wallets";
+import type { Adapter } from "@solana/wallet-adapter-base";
 import { ECLIPSE_RPC, ECLIPSE_GENESIS_HASH } from "../eclipse/constants";
 
 /**
- * Wallet Standard (Backpack, OKX, Bitget, Phantom, etc.) is auto-detected
- * by @solana/wallet-adapter-react when adapters are registered.
- * We only register Solflare explicitly; others appear via Wallet Standard.
+ * Empty adapter list → Wallet Standard auto-detects installed wallets
+ * (Backpack, OKX, Bitget, Phantom, Solflare, etc.) without pulling WalletConnect/pino.
  */
-export function useEclipseWallets() {
-  return useMemo(
-    () => [
-      new SolflareWalletAdapter({ network: WalletAdapterNetwork.Mainnet }),
-    ],
-    []
-  );
+export function useEclipseWallets(): Adapter[] {
+  return useMemo(() => [], []);
 }
 
 export const ECLIPSE_ENDPOINT = ECLIPSE_RPC;
@@ -31,14 +24,6 @@ export async function ensureEclipseNetwork(walletName: string | null | undefined
       if (bp?.connect) {
         try {
           await bp.connect({ chainGenesisHash: ECLIPSE_GENESIS_HASH });
-        } catch {}
-      }
-    }
-    if (name.includes("nightly")) {
-      const n = (window as any).nightly?.solana;
-      if (n?.changeNetwork) {
-        try {
-          await n.changeNetwork({ genesisHash: ECLIPSE_GENESIS_HASH });
         } catch {}
       }
     }

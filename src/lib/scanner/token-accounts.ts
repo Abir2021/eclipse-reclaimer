@@ -1,7 +1,4 @@
-import {
-  PublicKey,
-  ParsedAccountData,
-} from "@solana/web3.js";
+import { PublicKey, ParsedAccountData } from "@solana/web3.js";
 import {
   TOKEN_PROGRAM_ID,
   TOKEN_2022_PROGRAM_ID,
@@ -9,7 +6,7 @@ import {
 import { ScannedAccount, AccountType, RecoveryStatus } from "@/types";
 import { withRpcFallback } from "../eclipse/connection";
 
-const RENT_PER_TOKEN_ACCOUNT = 2_039_280;
+const RENT_PER_TOKEN_ACCOUNT = 2039280;
 
 function classify(
   amount: bigint,
@@ -19,18 +16,18 @@ function classify(
 ): { accountType: AccountType; status: RecoveryStatus; reason?: string } {
   if (isFrozen) {
     return {
-      accountType: amount === 0n ? "empty-spl" : "token-with-balance",
+      accountType: amount === BigInt(0) ? "empty-spl" : "token-with-balance",
       status: "frozen",
       reason: "Account is frozen. Cannot close or burn.",
     };
   }
-  if (amount === 0n) {
+  if (amount === BigInt(0)) {
     return {
       accountType: program === "token-2022" ? "empty-token2022" : "empty-spl",
       status: "eligible",
     };
   }
-  if (decimals === 0 && amount <= 10n) {
+  if (decimals === 0 && amount <= BigInt(10)) {
     return {
       accountType: "nft",
       status: "requires-burn",
@@ -40,7 +37,8 @@ function classify(
   return {
     accountType: "token-with-balance",
     status: "requires-burn",
-    reason: "Non-zero balance. Select Burn & Close only if you want to destroy the tokens.",
+    reason:
+      "Non-zero balance. Select Burn & Close only if you want to destroy the tokens.",
   };
 }
 
@@ -115,7 +113,6 @@ export async function scanWalletTokenAccounts(
     "already-closed": 4,
   };
   results.sort((a, b) => (order[a.status] ?? 9) - (order[b.status] ?? 9));
-
   return results;
 }
 

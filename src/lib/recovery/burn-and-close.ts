@@ -14,11 +14,6 @@ function getProgramId(program: "spl" | "token-2022") {
   return program === "token-2022" ? TOKEN_2022_PROGRAM_ID : TOKEN_PROGRAM_ID;
 }
 
-/**
- * Build burn + close instructions for a single account.
- * Caller MUST have already obtained explicit user confirmation.
- * Never call this for frozen accounts or accounts the wallet does not own.
- */
 export function buildBurnAndCloseInstructions(
   account: ScannedAccount,
   owner: PublicKey
@@ -26,7 +21,8 @@ export function buildBurnAndCloseInstructions(
   if (account.isFrozen) {
     throw new Error("Cannot burn frozen account");
   }
-  if (account.status !== "requires-burn" && BigInt(account.balance) === 0n) {
+  const balance = BigInt(account.balance);
+  if (account.status !== "requires-burn" && balance === BigInt(0)) {
     return [
       createCloseAccountInstruction(
         new PublicKey(account.pubkey),
@@ -38,8 +34,7 @@ export function buildBurnAndCloseInstructions(
     ];
   }
 
-  const amount = BigInt(account.balance);
-  if (amount <= 0n) {
+  if (balance <= BigInt(0)) {
     throw new Error("Nothing to burn");
   }
 
@@ -48,20 +43,7 @@ export function buildBurnAndCloseInstructions(
   const tokenAccount = new PublicKey(account.pubkey);
 
   return [
-    createBurnInstruction(
-      tokenAccount,
-      mint,
-      owner,
-      amount,
-      [],
-      programId
-    ),
-    createCloseAccountInstruction(
-      tokenAccount,
-      owner,
-      owner,
-      [],
-      programId
-    ),
+    createBurnInstruction(tokenAccount, mint, owner, balance, [], programId),
+    createCloseAccountInstruction(tokenAccount, owner, owner, [], programId),
   ];
 }

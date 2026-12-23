@@ -24,7 +24,11 @@ export function buildCloseInstructions(
   owner: PublicKey
 ): TransactionInstruction[] {
   return accounts
-    .filter((a) => a.status === "eligible" || (a.status === "requires-burn" && BigInt(a.balance) === 0n))
+    .filter(
+      (a) =>
+        a.status === "eligible" ||
+        (a.status === "requires-burn" && BigInt(a.balance) === BigInt(0))
+    )
     .map((a) =>
       createCloseAccountInstruction(
         new PublicKey(a.pubkey),
@@ -57,7 +61,6 @@ export async function simulateAndSend(
       c.getLatestBlockhash("confirmed")
     );
     transaction.recentBlockhash = blockhash;
-    transaction.feePayer = transaction.feePayer!;
 
     const sim = await connection.simulateTransaction(transaction);
     if (sim.value.err) {
