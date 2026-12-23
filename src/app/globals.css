@@ -1,0 +1,42 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg: #0b0f19;
+  --card: #121826;
+  --border: #1e293b;
+  --accent: #f59e0b;
+  --accent-hover: #d97706;
+  --text: #f1f5f9;
+  --muted: #94a3b8;
+  --success: #22c55e;
+  --danger: #ef4444;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+.wallet-adapter-modal-wrapper {
+  background: rgba(0, 0, 0, 0.75) !important;
+}
+.wallet-adapter-modal {
+  background: #121826 !important;
+  border: 1px solid #1e293b !important;
+}
+.wallet-adapter-modal-title {
+  color: #f1f5f9 !important;
+}
+.wallet-adapter-button {
+  background-color: #1e293b !important;
+}
+.wallet-adapter-button:not([disabled]):hover {
+  background-color: #334155 !important;
+}
+
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: #0b0f19; }
+::-webkit-scrollbar-thumb { background: #334155; border-radius: 4px; }
