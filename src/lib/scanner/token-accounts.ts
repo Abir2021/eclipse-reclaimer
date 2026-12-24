@@ -6,8 +6,12 @@ import {
 import { ScannedAccount, AccountType, RecoveryStatus } from "@/types";
 import { withRpcFallback } from "../eclipse/connection";
 
-/** Classic empty SPL token account rent; only a fallback if lamports missing */
 const FALLBACK_RENT = 2_039_280;
+
+/** Metaplex Token Metadata program (same on Eclipse SVM) */
+const METADATA_PROGRAM_ID = new PublicKey(
+  "metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s"
+);
 
 function classify(
   amount: bigint,
@@ -43,15 +47,108 @@ function classify(
   };
 }
 
-function labelFromMint(mint: string, accountType: AccountType): {
-  name: string;
-  symbol: string;
-} {
-  const short = `${mint.slice(0, 4)}…${mint.slice(-4)}`;
+function defaultLabel(mint: string, accountType: AccountType) {
+  const short = `${mint.slice(0, 6)}…${mint.slice(-4)}`;
   if (accountType === "nft") {
     return { name: `NFT ${short}`, symbol: "NFT" };
   }
   return { name: `Token ${short}`, symbol: "TKN" };
+}
+
+/** Parse name/symbol from Metaplex metadata account data (borsh-ish layout) */
+function parseMetaplexName(data: Uint8Array): { name?: string; symbol?: string } {
+  try {
+    // key(1) + update_auth(32) + mint(32) + name_len(4) + name + symbol_len(4) + symbol
+    if (data.length < 1 + 32 + 32 + 4) return {};
+    let offset = 1 + 32 + 32;
+    const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+
+    const nameLen = view.getUint32(offset, true);
+    offset += 4;
+    if (nameLen > 64 || offset + nameLen > data.length) return {};
+    const nameBytes = data.slice(offset, offset + nameLen);
+    offset += nameLen;
+
+    if (offset + 4 > data.length) {
+      return { name: cleanStr(nameBytes) };
+    }
+    const symbolLen = view.getUint32(offset, true);
+    offset += 4;
+    if (symbolLen > 16 || offset + symbolLen > data.length) {
+      return { name: cleanStr(nameBytes) };
+    }
+    const symbolBytes = data.slice(offset, offset + symbolLen);
+
+    return {
+      name: cleanStr(nameBytes),
+      symbol: cleanStr(symbolBytes),
+    };
+  } catch {
+    return {};
+  }
+}
+
+function cleanStr(bytes: Uint8Array): string {
+  let s = new TextDecoder().decode(bytes);
+  // strip nulls and non-printable
+  s = s.replace(/\0/g, "").replace(/[^\x20-\x7E]/g, "").trim();
+  return s;
+}
+
+async function fetchMetaplexLabels(
+  mints: string[]
+): Promise<Map<string, { name: string; symbol: string }>> {
+  const out = new Map<string, { name: string; symbol: string }>();
+  if (mints.length === 0) return out;
+
+  const pdas: PublicKey[] = [];
+  const mintByPda: string[] = [];
+
+  for (const mint of mints) {
+    try {
+      const [pda] = PublicKey.findProgramAddressSync(
+        [
+          new TextEncoder().encode("metadata"),
+          METADATA_PROGRAM_ID.toBytes(),
+          new PublicKey(mint).toBytes(),
+        ],
+        METADATA_PROGRAM_ID
+      );
+      pdas.push(pda);
+      mintByPda.push(mint);
+    } catch {
+      /* skip */
+    }
+  }
+
+  // batch in chunks of 100
+  for (let i = 0; i < pdas.length; i += 100) {
+    const chunk = pdas.slice(i, i + 100);
+    const mintChunk = mintByPda.slice(i, i + 100);
+    try {
+      const infos = await withRpcFallback((conn) =>
+        conn.getMultipleAccountsInfo(chunk, "confirmed")
+      );
+      infos.forEach((info, idx) => {
+        if (!info?.data) return;
+        const data =
+          info.data instanceof Uint8Array
+            ? info.data
+            : new Uint8Array(info.data as ArrayBuffer);
+        const parsed = parseMetaplexName(data);
+        if (parsed.name) {
+          out.set(mintChunk[idx], {
+            name: parsed.name,
+            symbol: parsed.symbol || parsed.name.slice(0, 8),
+          });
+        }
+      });
+    } catch {
+      /* continue */
+    }
+  }
+
+  return out;
 }
 
 export async function scanWalletTokenAccounts(
@@ -79,8 +176,6 @@ export async function scanWalletTokenAccounts(
       const mint = info.mint as string;
       const isFrozen = Boolean(info.state === "frozen");
       const isNative = Boolean(info.isNative);
-
-      // REAL on-chain lamports locked in this token account (actual recoverable rent)
       const accountLamports = Number(account.lamports || 0);
 
       const { accountType, status, reason } = classify(
@@ -97,7 +192,7 @@ export async function scanWalletTokenAccounts(
             : FALLBACK_RENT
           : 0;
 
-      const labels = labelFromMint(mint, accountType);
+      const labels = defaultLabel(mint, accountType);
 
       results.push({
         pubkey: pubkey.toBase58(),
@@ -114,7 +209,7 @@ export async function scanWalletTokenAccounts(
         estimatedRefundLamports,
         estimatedRefundEth: estimatedRefundLamports / 1e9,
         reason,
-        selected: status === "eligible",
+        selected: false,
         name: labels.name,
         symbol: labels.symbol,
       });
@@ -126,7 +221,19 @@ export async function scanWalletTokenAccounts(
     fetchForProgram(TOKEN_2022_PROGRAM_ID, "token-2022"),
   ]);
 
-  await enrichMintLabels(results);
+  // Enrich with on-chain Metaplex names (best effort, never blocks list)
+  try {
+    const meta = await fetchMetaplexLabels(results.map((a) => a.mint));
+    for (const a of results) {
+      const m = meta.get(a.mint);
+      if (m) {
+        a.name = m.name;
+        a.symbol = m.symbol;
+      }
+    }
+  } catch {
+    /* keep default labels */
+  }
 
   const order: Record<string, number> = {
     eligible: 0,
@@ -137,54 +244,6 @@ export async function scanWalletTokenAccounts(
   };
   results.sort((a, b) => (order[a.status] ?? 9) - (order[b.status] ?? 9));
   return results;
-}
-
-async function enrichMintLabels(accounts: ScannedAccount[]) {
-  const uniqueMints = [...new Set(accounts.map((a) => a.mint))];
-  if (uniqueMints.length === 0) return;
-
-  try {
-    const infos = await withRpcFallback((conn) =>
-      conn.getMultipleAccountsInfo(
-        uniqueMints.map((m) => new PublicKey(m)),
-        "confirmed"
-      )
-    );
-
-    const map = new Map<string, { name?: string; symbol?: string }>();
-    uniqueMints.forEach((mint, i) => {
-      const info = infos[i];
-      if (!info) return;
-      try {
-        const raw = Buffer.from(info.data);
-        const text = raw.toString("utf8");
-        const nameMatch = text.match(/[A-Za-z0-9 ._-]{3,32}/g);
-        if (nameMatch && nameMatch.length >= 1) {
-          const candidates = nameMatch.filter(
-            (s) => s.length >= 2 && /[A-Za-z]/.test(s)
-          );
-          if (candidates[0]) {
-            map.set(mint, {
-              name: candidates[0].trim(),
-              symbol: (candidates[1] || candidates[0]).trim().slice(0, 10),
-            });
-          }
-        }
-      } catch {
-        /* ignore */
-      }
-    });
-
-    for (const a of accounts) {
-      const meta = map.get(a.mint);
-      if (meta?.name) {
-        a.name = meta.name;
-        if (meta.symbol) a.symbol = meta.symbol;
-      }
-    }
-  } catch {
-    /* optional */
-  }
 }
 
 export function summarize(accounts: ScannedAccount[]) {

@@ -30,21 +30,29 @@ export default function BurnPage() {
     try {
       await ensureEclipseNetwork(wallet?.adapter?.name);
       const all = await scanWalletTokenAccounts(publicKey);
-      setAccounts(
-        all
-          .filter((a) => a.status === "requires-burn")
-          .map((a) => ({ ...a, selected: false }))
-      );
+      const burnable = all.filter((a) => a.status === "requires-burn");
+      setAccounts(burnable.map((a) => ({ ...a, selected: false })));
+      if (burnable.length === 0 && all.length > 0) {
+        setError(
+          `Found ${all.length} account(s) but none need burn (they may already be empty — use Reclaim).`
+        );
+      }
     } catch (e: any) {
-      setError(e?.message || "Failed to load accounts");
+      console.error(e);
+      setError(e?.message || "Failed to load accounts from Eclipse RPC");
+      setAccounts([]);
     } finally {
       setLoading(false);
     }
   }, [publicKey, wallet]);
 
   useEffect(() => {
-    if (connected) load();
-  }, [connected]); // eslint-disable-line
+    if (connected && publicKey) {
+      load();
+    } else {
+      setAccounts([]);
+    }
+  }, [connected, publicKey, load]);
 
   const selected = accounts.filter((a) => a.selected);
   const estimated = selected.reduce((s, a) => s + a.estimatedRefundLamports, 0);
@@ -74,7 +82,8 @@ export default function BurnPage() {
       const allIxs = selected.flatMap((a) =>
         buildBurnAndCloseInstructions(a, publicKey)
       );
-      const batches = batchInstructions(allIxs, 4);
+      // 1 burn + 1 close per NFT → max 3 NFTs per tx keeps size safe
+      const batches = batchInstructions(allIxs, 6);
       const allResults: TxResult[] = [];
 
       for (const batch of batches) {
@@ -109,7 +118,8 @@ export default function BurnPage() {
         <div>
           <h1 className="text-2xl font-bold">Burn Tokens & Close</h1>
           <p className="text-sm text-muted">
-            Destroy unwanted tokens / NFTs, close the account, recover ~0.002 ETH rent each.
+            Destroy unwanted tokens / NFTs, close the account, recover locked ETH rent.
+            Token-2022 NFTs often hold ~0.00002 ETH each (not 0.002).
           </p>
         </div>
         <button
@@ -127,8 +137,8 @@ export default function BurnPage() {
         <div>
           <p className="font-medium">Burning is permanent</p>
           <p className="mt-1 opacity-90">
-            Selected tokens are destroyed forever. Only select assets you do not want to keep.
-            Empty accounts can be closed on the Reclaim page without burning.
+            Selected tokens are destroyed forever. Recovered rent = exact lamports
+            locked in each account (shown per row).
           </p>
         </div>
       </div>
@@ -141,15 +151,17 @@ export default function BurnPage() {
 
       <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-border bg-card p-4">
         <div>
-          <p className="text-sm text-muted">Selected · Estimated rent back</p>
+          <p className="text-sm text-muted">Burnable found · Selected rent</p>
           <p className="text-xl font-bold text-accent">
-            {selected.length} · ~{formatEth(estimated)} ETH
+            {loading ? "…" : accounts.length} total · {selected.length} selected · ~
+            {formatEth(estimated)} ETH
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
           <button
             onClick={() => selectAll(true)}
-            className="rounded-lg border border-border px-3 py-1.5 text-sm"
+            disabled={accounts.length === 0}
+            className="rounded-lg border border-border px-3 py-1.5 text-sm disabled:opacity-40"
           >
             Select all
           </button>
@@ -171,8 +183,8 @@ export default function BurnPage() {
             className="mt-1 accent-amber-500"
           />
           <span>
-            I understand these {selected.length} asset(s) will be permanently burned and
-            the token accounts closed. Recovered rent goes to my wallet.
+            I understand these {selected.length} asset(s) will be permanently burned
+            and accounts closed. Rent goes to my wallet.
           </span>
         </label>
       )}
@@ -184,7 +196,7 @@ export default function BurnPage() {
       >
         <Flame size={18} />
         {txing
-          ? "Signing batches…"
+          ? "Signing…"
           : `Burn & Close ${selected.length || ""}`.trim()}
       </button>
 
@@ -192,31 +204,31 @@ export default function BurnPage() {
         <table className="w-full text-left text-sm">
           <thead className="bg-card text-muted">
             <tr>
-              <th className="w-10 px-4 py-2"></th>
-              <th className="px-4 py-2">Asset</th>
-              <th className="px-4 py-2">Type</th>
-              <th className="px-4 py-2">Balance</th>
-              <th className="px-4 py-2">Recoverable</th>
+              <th className="w-10 px-3 py-2"></th>
+              <th className="px-3 py-2">Name / Mint</th>
+              <th className="px-3 py-2">Type</th>
+              <th className="px-3 py-2">Qty</th>
+              <th className="px-3 py-2">Rent back</th>
             </tr>
           </thead>
           <tbody>
             {loading && (
               <tr>
                 <td colSpan={5} className="px-4 py-8 text-center text-muted">
-                  Scanning…
+                  Scanning Eclipse Mainnet…
                 </td>
               </tr>
             )}
             {!loading && accounts.length === 0 && (
               <tr>
                 <td colSpan={5} className="px-4 py-8 text-center text-muted">
-                  No non-empty token accounts found.
+                  No burnable tokens found. Tap Rescan or check Dashboard.
                 </td>
               </tr>
             )}
             {accounts.map((a) => (
               <tr key={a.pubkey} className="border-t border-border">
-                <td className="px-4 py-2">
+                <td className="px-3 py-2">
                   <input
                     type="checkbox"
                     checked={!!a.selected}
@@ -224,19 +236,20 @@ export default function BurnPage() {
                     className="accent-amber-500"
                   />
                 </td>
-                <td className="px-4 py-2">
-                  <div className="font-medium">
-                    {a.name || a.symbol || "Unknown asset"}
+                <td className="px-3 py-2">
+                  <div className="font-medium text-white">{a.name || "NFT"}</div>
+                  <div className="font-mono text-[11px] text-muted">
+                    mint {shortenAddress(a.mint, 6)}
                   </div>
-                  <div className="font-mono text-xs text-muted">
-                    {shortenAddress(a.mint, 4)} · acct {shortenAddress(a.pubkey, 4)}
+                  <div className="font-mono text-[11px] text-muted/70">
+                    acct {shortenAddress(a.pubkey, 6)}
                   </div>
                 </td>
-                <td className="px-4 py-2 capitalize">
+                <td className="px-3 py-2">
                   {a.accountType === "nft" ? "NFT" : "Token"}
                 </td>
-                <td className="px-4 py-2">{a.uiBalance}</td>
-                <td className="px-4 py-2 text-accent">
+                <td className="px-3 py-2">{a.uiBalance}</td>
+                <td className="px-3 py-2 font-medium text-accent">
                   ~{formatEth(a.estimatedRefundLamports)} ETH
                 </td>
               </tr>
@@ -259,7 +272,7 @@ export default function BurnPage() {
             >
               {r.success ? (
                 <>
-                  Burned & closed ·{" "}
+                  Success ·{" "}
                   <a
                     href={r.explorerUrl}
                     target="_blank"
