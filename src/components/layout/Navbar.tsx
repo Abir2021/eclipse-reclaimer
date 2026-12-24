@@ -23,7 +23,10 @@ export function Navbar() {
   return (
     <header className="sticky top-0 z-50 border-b border-border bg-bg/90 backdrop-blur">
       <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3">
-        <Link href="/" className="flex items-center gap-2 font-semibold tracking-tight">
+        <Link
+          href="/"
+          className="flex items-center gap-2 font-semibold tracking-tight"
+        >
           <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-accent/20 text-accent">
             <Flame size={18} />
           </span>
@@ -47,7 +50,15 @@ export function Navbar() {
           ))}
         </nav>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-3">
+          <a
+            href="https://x.com/DabidWm"
+            target="_blank"
+            rel="noreferrer"
+            className="hidden text-xs text-muted hover:text-accent sm:inline"
+          >
+            @DabidWm
+          </a>
           <WalletMultiButton
             style={{
               background: "#f59e0b",

@@ -42,6 +42,17 @@ function classify(
   };
 }
 
+function labelFromMint(mint: string, accountType: AccountType): {
+  name: string;
+  symbol: string;
+} {
+  const short = `${mint.slice(0, 4)}…${mint.slice(-4)}`;
+  if (accountType === "nft") {
+    return { name: `NFT ${short}`, symbol: "NFT" };
+  }
+  return { name: `Token ${short}`, symbol: "TKN" };
+}
+
 export async function scanWalletTokenAccounts(
   owner: PublicKey
 ): Promise<ScannedAccount[]> {
@@ -80,6 +91,8 @@ export async function scanWalletTokenAccounts(
           ? RENT_PER_TOKEN_ACCOUNT
           : 0;
 
+      const labels = labelFromMint(mint, accountType);
+
       results.push({
         pubkey: pubkey.toBase58(),
         mint,
@@ -96,6 +109,8 @@ export async function scanWalletTokenAccounts(
         estimatedRefundEth: estimatedRefundLamports / 1e9,
         reason,
         selected: status === "eligible",
+        name: labels.name,
+        symbol: labels.symbol,
       });
     }
   };
@@ -104,6 +119,9 @@ export async function scanWalletTokenAccounts(
     fetchForProgram(TOKEN_PROGRAM_ID, "spl"),
     fetchForProgram(TOKEN_2022_PROGRAM_ID, "token-2022"),
   ]);
+
+  // Best-effort mint metadata (Token-2022 extensions or SPL mint data)
+  await enrichMintLabels(results);
 
   const order: Record<string, number> = {
     eligible: 0,
@@ -114,6 +132,58 @@ export async function scanWalletTokenAccounts(
   };
   results.sort((a, b) => (order[a.status] ?? 9) - (order[b.status] ?? 9));
   return results;
+}
+
+async function enrichMintLabels(accounts: ScannedAccount[]) {
+  const uniqueMints = [...new Set(accounts.map((a) => a.mint))];
+  if (uniqueMints.length === 0) return;
+
+  try {
+    const infos = await withRpcFallback((conn) =>
+      conn.getMultipleAccountsInfo(
+        uniqueMints.map((m) => new PublicKey(m)),
+        "confirmed"
+      )
+    );
+
+    const map = new Map<string, { name?: string; symbol?: string }>();
+    uniqueMints.forEach((mint, i) => {
+      const info = infos[i];
+      if (!info) return;
+      // Token-2022 metadata extension often embeds utf8 name/symbol in data
+      try {
+        const raw = Buffer.from(info.data);
+        const text = raw.toString("utf8");
+        const nameMatch = text.match(/[A-Za-z0-9 ._-]{3,32}/g);
+        if (nameMatch && nameMatch.length >= 1) {
+          const candidates = nameMatch.filter(
+            (s) => s.length >= 2 && /[A-Za-z]/.test(s)
+          );
+          if (candidates[0]) {
+            map.set(mint, {
+              name: candidates[0].trim(),
+              symbol: (candidates[1] || candidates[0]).trim().slice(0, 10),
+            });
+          }
+        }
+      } catch {
+        /* ignore */
+      }
+    });
+
+    for (const a of accounts) {
+      const meta = map.get(a.mint);
+      if (meta?.name) {
+        a.name =
+          a.accountType === "nft"
+            ? `${meta.name}`
+            : meta.name;
+        if (meta.symbol) a.symbol = meta.symbol;
+      }
+    }
+  } catch {
+    /* optional enrichment */
+  }
 }
 
 export function summarize(accounts: ScannedAccount[]) {
