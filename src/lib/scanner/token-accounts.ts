@@ -6,7 +6,8 @@ import {
 import { ScannedAccount, AccountType, RecoveryStatus } from "@/types";
 import { withRpcFallback } from "../eclipse/connection";
 
-const RENT_PER_TOKEN_ACCOUNT = 2039280;
+/** Classic empty SPL token account rent; only a fallback if lamports missing */
+const FALLBACK_RENT = 2_039_280;
 
 function classify(
   amount: bigint,
@@ -79,6 +80,9 @@ export async function scanWalletTokenAccounts(
       const isFrozen = Boolean(info.state === "frozen");
       const isNative = Boolean(info.isNative);
 
+      // REAL on-chain lamports locked in this token account (actual recoverable rent)
+      const accountLamports = Number(account.lamports || 0);
+
       const { accountType, status, reason } = classify(
         amount,
         decimals,
@@ -88,7 +92,9 @@ export async function scanWalletTokenAccounts(
 
       const estimatedRefundLamports =
         status === "eligible" || status === "requires-burn"
-          ? RENT_PER_TOKEN_ACCOUNT
+          ? accountLamports > 0
+            ? accountLamports
+            : FALLBACK_RENT
           : 0;
 
       const labels = labelFromMint(mint, accountType);
@@ -120,7 +126,6 @@ export async function scanWalletTokenAccounts(
     fetchForProgram(TOKEN_2022_PROGRAM_ID, "token-2022"),
   ]);
 
-  // Best-effort mint metadata (Token-2022 extensions or SPL mint data)
   await enrichMintLabels(results);
 
   const order: Record<string, number> = {
@@ -150,7 +155,6 @@ async function enrichMintLabels(accounts: ScannedAccount[]) {
     uniqueMints.forEach((mint, i) => {
       const info = infos[i];
       if (!info) return;
-      // Token-2022 metadata extension often embeds utf8 name/symbol in data
       try {
         const raw = Buffer.from(info.data);
         const text = raw.toString("utf8");
@@ -174,15 +178,12 @@ async function enrichMintLabels(accounts: ScannedAccount[]) {
     for (const a of accounts) {
       const meta = map.get(a.mint);
       if (meta?.name) {
-        a.name =
-          a.accountType === "nft"
-            ? `${meta.name}`
-            : meta.name;
+        a.name = meta.name;
         if (meta.symbol) a.symbol = meta.symbol;
       }
     }
   } catch {
-    /* optional enrichment */
+    /* optional */
   }
 }
 

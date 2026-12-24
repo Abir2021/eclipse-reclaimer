@@ -10,7 +10,11 @@ export function shortenAddress(addr: string, chars = 4) {
   return `${addr.slice(0, chars)}…${addr.slice(-chars)}`;
 }
 
-export function formatEth(lamports: number | bigint, decimals = 6) {
+/** Format lamports as ETH with enough decimals for small Token-2022 rents */
+export function formatEth(lamports: number | bigint, maxDecimals = 9) {
   const n = Number(lamports) / 1e9;
-  return n.toFixed(decimals);
+  if (n === 0) return "0";
+  if (n >= 0.001) return n.toFixed(6);
+  // show more precision for tiny rents (~0.00002 ETH)
+  return n.toFixed(Math.min(maxDecimals, 8));
 }
